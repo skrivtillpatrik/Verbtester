@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <title>Spanska Verbtest</title>
+  <style>
+    body { font-family: sans-serif; margin: 20px; }
+    textarea, input, select, button { margin: 10px 0; display: block; width: 100%; }
+    .hidden { display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+    .correct { background-color: #c8e6c9; }
+    .incorrect { background-color: #ffcdd2; }
+    .tense-checkboxes label, .options-checkboxes label { display: block; margin-bottom: 5px; }
+    pre { background: #f4f4f4; padding: 10px; white-space: pre-wrap; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+
+  <!-- Steg 1: JSON-inmatning -->
+  <div id="step1">
+    <h2>Steg 1: Klistra in verbdata (JSON)</h2>
+    <textarea id="jsonInput" rows="12" placeholder="Klistra in JSON här..."></textarea>
+    <button onclick="loadJson()">Ladda verbdata</button>
+
+    <h3>📌 Exempel på JSON-format</h3>
+    <pre id="jsonExample">
+{
+  "presens": {
+    "hablar": {
+      "yo": "hablo",
+      "tú": "hablas",
+      "él/ella": "habla",
+      "nosotros": "hablamos",
+      "vosotros": "habláis",
+      "ellos": "hablan"
+    }
+  },
+  "preteritum": {
+    "comer": {
+      "yo": "comí",
+      "tú": "comiste",
+      "él/ella": "comió",
+      "nosotros": "comimos",
+      "vosotros": "comisteis",
+      "ellos": "comieron"
+    }
+  }
+}
+    </pre>
+    <button onclick="copyExample()">📋 Kopiera formatet</button>
+    <p>💡 Tips: Klistra in detta i din AI-tjänst och skriv:<br>
+    <em>"Ge mig verbböjningar i detta format för verben tener, ir och vivir."</em></p>
+  </div>
+
+  <!-- Steg 2: Inställningar -->
+  <div id="step2" class="hidden">
+    <h2>Steg 2: Välj inställningar</h2>
+    <div class="tense-checkboxes" id="tenseCheckboxes"></div>
+
+    <label for="questionCount">Antal frågor per omgång:</label>
+    <select id="questionCount">
+      <option value="5">5</option>
+      <option value="8" selected>8</option>
+      <option value="10">10</option>
+    </select>
+
+    <label for="roundCount">Antal omgångar:</label>
+    <select id="roundCount">
+      <option value="1">1</option>
+      <option value="2">2</option>
+      <option value="3" selected>3</option>
+      <option value="5">5</option>
+    </select>
+
+    <h3>Hjälpalternativ</h3>
+    <div class="options-checkboxes">
+      <label><input type="checkbox" id="requireAccent"> Kräva korrekt accent (specialtecken)</label>
+      <label><input type="checkbox" id="markIrregular"> Markera oregelbundna verb med ⭐</label>
+    </div>
+
+    <button onclick="startTest()">Starta test</button>
+  </div>
+
+  <!-- Steg 3: Testformulär -->
+  <div id="step3" class="hidden">
+    <h2>Testomgång <span id="roundNumber">1</span></h2>
+    <form id="quizForm"></form>
+    <button onclick="checkAllAnswers()">Rätta</button>
+    <div id="scoreArea"></div>
+    <button onclick="nextRound()">Nästa omgång</button>
+  </div>
+
+  <!-- Steg 4: Slutresultat -->
+  <div id="step4" class="hidden">
+    <h2>Testet är klart!</h2>
+    <div id="finalSummary"></div>
+  </div>
+
+  <!-- JavaScript kommer i nästa block -->
+  <script>
+let verbData = {};
+let currentQuestions = [];
+let score = 0;
+let round = 1;
+let totalRounds = 1;
+let results = [];
+
+function copyExample() {
+  const example = document.getElementById("jsonExample").innerText;
+  navigator.clipboard.writeText(example).then(() => {
+    alert("Formatet är kopierat till urklipp!");
+  });
+}
+
+function loadJson() {
+  try {
+    verbData = JSON.parse(document.getElementById("jsonInput").value);
+    document.getElementById("step1").classList.add("hidden");
+    document.getElementById("step2").classList.remove("hidden");
+    populateTenseCheckboxes();
+  } catch (e) {
+    alert("Ogiltig JSON. Kontrollera formatet.");
+  }
+}
+
+function populateTenseCheckboxes() {
+  const container = document.getElementById("tenseCheckboxes");
+  container.innerHTML = "";
+  const tenses = Object.keys(verbData);
+  tenses.forEach(t => {
+    container.innerHTML += `<label><input type="checkbox" value="${t}"> ${t}</label>`;
+  });
+}
+
+function startTest() {
+  const selectedTenses = Array.from(document.querySelectorAll('#tenseCheckboxes input:checked')).map(cb => cb.value);
+  totalRounds = parseInt(document.getElementById("roundCount").value);
+  round = 1;
+  score = 0;
+  results = [];
+
+  if (selectedTenses.length === 0) {
+    alert("Välj minst ett tempus.");
+    return;
+  }
+
+  document.getElementById("step2").classList.add("hidden");
+  document.getElementById("step3").classList.remove("hidden");
+  generateQuestions();
+}
+
+function generateQuestions() {
+  const selectedTenses = Array.from(document.querySelectorAll('#tenseCheckboxes input:checked')).map(cb => cb.value);
+  const count = parseInt(document.getElementById("questionCount").value);
+  const requireAccent = document.getElementById("requireAccent").checked;
+  const markIrregular = document.getElementById("markIrregular").checked;
+  const form = document.getElementById("quizForm");
+  form.innerHTML = "";
+  currentQuestions = [];
+
+  document.getElementById("roundNumber").innerText = round;
+  document.getElementById("scoreArea").innerText = "";
+
+  for (let i = 0; i < count; i++) {
+    const tense = selectedTenses[Math.floor(Math.random() * selectedTenses.length)];
+    const verbs = Object.keys(verbData[tense]);
+    const verb = verbs[Math.floor(Math.random() * verbs.length)];
+    const persons = Object.keys(verbData[tense][verb]);
+    const person = persons[Math.floor(Math.random() * persons.length)];
+    const correct = verbData[tense][verb][person];
+    const isIrregular = !["hablar", "comer", "vivir"].includes(verb);
+
+    currentQuestions.push({ tense, verb, person, correct, isIrregular });
+
+    form.innerHTML += `
+      <div>
+        <label>(${i + 1}) "${verb}" i "${tense}" för "${person}": ${markIrregular && isIrregular ? '⭐' : ''}</label>
+        <input type="text" id="answer${i}">
+      </div>
+    `;
+  }
+}
+
+function removeAccents(str) {
+  return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function checkAllAnswers() {
+  const requireAccent = document.getElementById("requireAccent").checked;
+  let correctCount = 0;
+  let table = `<table><tr><th>Fråga</th><th>Ditt svar</th><th>Rätt svar</th><th>Resultat</th></tr>`;
+
+  for (let i = 0; i < currentQuestions.length; i++) {
+    const userAnswer = document.getElementById(`answer${i}`).value.trim();
+    const correctAnswer = currentQuestions[i].correct;
+    const match = requireAccent
+      ? userAnswer === correctAnswer
+      : removeAccents(userAnswer.toLowerCase()) === removeAccents(correctAnswer.toLowerCase());
+    const resultText = match ? "✅ Rätt" : "❌ Fel";
+    const rowClass = match ? "correct" : "incorrect";
+
+    if (match) correctCount++;
+
+    table += `<tr class="${rowClass}">
+      <td>${currentQuestions[i].verb} (${currentQuestions[i].tense}, ${currentQuestions[i].person})</td>
+      <td>${userAnswer}</td>
+      <td>${correctAnswer}</td>
+      <td>${resultText}</td>
+    </tr>`;
+  }
+
+  table += `</table>`;
+  score += correctCount;
+  results.push({ round, correct: correctCount, total: currentQuestions.length });
+  document.getElementById("scoreArea").innerHTML = table;
+}
+
+function nextRound() {
+  round++;
+  if (round > totalRounds) {
+    document.getElementById("step3").classList.add("hidden");
+    document.getElementById("step4").classList.remove("hidden");
+    showFinalSummary();
+  } else {
+    generateQuestions();
+  }
+}
+
+function showFinalSummary() {
+  let summary = `<h3>Sammanställning</h3><ul>`;
+  results.forEach(r => {
+    summary += `<li>Omgång ${r.round}: ${r.correct} rätt av ${r.total}</li>`;
+  });
+  summary += `</ul><p><strong>Total poäng: ${score} rätt av ${results.reduce((sum, r) => sum + r.total, 0)}</strong></p>`;
+  document.getElementById("finalSummary").innerHTML = summary;
+}
+  </script>
+
+</body>
+</html>
